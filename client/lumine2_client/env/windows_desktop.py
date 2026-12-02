@@ -56,6 +56,12 @@ def window_title(hwnd):
     return win32gui.GetWindowText(hwnd)
 
 
+def window_pid(hwnd):
+    import win32process
+    _, pid = win32process.GetWindowThreadProcessId(hwnd)
+    return pid
+
+
 def activate_window(hwnd):
     """Request foreground activation; return the error if Windows denied it."""
     import pywintypes

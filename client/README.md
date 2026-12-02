@@ -90,6 +90,7 @@ client/
 ├── lumine2_client/
 │   ├── run.py                Real-time evaluation scheduler
 │   ├── cli.py                Arguments, prompt assembly, placeholder replacement and startup
+│   ├── webui.py, webui.html  Optional browser control panel that starts and stops the client (Linux)
 │   ├── paths.py              Configuration and resource paths
 │   ├── config.py             Read, validate and apply config.json
 │   ├── step_log.py           Asynchronous JSONL logging
@@ -111,7 +112,8 @@ client/
 ├── config.json       User configuration
 ├── docs/             Installation and configuration
 ├── tests/            Package and installer tests
-└── run.py            Python command-line entry
+├── run.py            Python command-line entry
+└── gui.py            Control panel entry (Linux)
 ```
 
 Dependencies flow from `run` → `cli` → `config` / `model` / `env`. `lumine2_client/model/action_protocol.py` is shared by `run`, `cli`, `config` and `model`, and defines the prompt-aligned `OBS_FPS`, `ACTION_FPS` and `NUM_CHUNK` timing constants. `env` does not depend on the other project modules; `env/__init__.py` selects the Windows or Linux backend. `game_env.py` includes the high-precision `ActionTimer`.

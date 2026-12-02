@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumine 2 control panel</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --paper: #edf0f5; --panel: #ffffff; --ink: #1b2230; --muted: #5d6779; --line: #c6cedb;
+    --go: #2456d6; --go-ink: #ffffff; --live: #f0b429; --live-ink: #1b2230; --bad: #b3261e;
+    --good: #1d6b3a;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #171c27; --panel: #1f2633; --ink: #e6eaf2; --muted: #9aa5b8; --line: #3a4458;
+      --go: #6c98ff; --go-ink: #101521; --bad: #ff8a80; --good: #7bd49a;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 1rem/1.5 system-ui, "Noto Sans", "Cantarell", sans-serif;
+  }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 1rem; font-weight: 400; color: var(--muted); }
+  h2 { font-size: 1rem; font-weight: 650; }
+
+  /* The run bar is the one loud element: it turns amber while the model has the controls. */
+  .runbar {
+    position: sticky; top: 0; z-index: 1;
+    display: flex; align-items: center; gap: 1rem;
+    padding: .9rem 1.5rem; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  .runbar[data-status="running"], .runbar[data-status="stopping"] {
+    background: var(--live); color: var(--live-ink); border-bottom-color: transparent;
+  }
+  .lamp { width: .9rem; height: .9rem; border-radius: 50%; border: 2px solid var(--muted); flex: none; }
+  .runbar[data-status="running"] .lamp { background: var(--live-ink); border-color: var(--live-ink); animation: pulse 1.6s ease-in-out infinite; }
+  .runbar[data-status="stopping"] .lamp { border-color: var(--live-ink); }
+  @keyframes pulse { 50% { opacity: .25; } }
+  @media (prefers-reduced-motion: reduce) { .lamp { animation: none !important; } }
+  .state { flex: 1; min-width: 0; }
+  .state strong { display: block; font-size: 1.5rem; line-height: 1.2; font-weight: 650; }
+  .state span { display: block; font-size: .875rem; }
+  .runbar:not([data-status="running"]):not([data-status="stopping"]) .state span { color: var(--muted); }
+
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; border-radius: 6px; border: 1px solid var(--line); background: transparent; padding: .45rem .8rem; }
+  button:disabled { cursor: default; opacity: .55; }
+  #run {
+    flex: none; min-width: 8.5rem; padding: .7rem 1.4rem; font-size: 1.125rem; font-weight: 650;
+    border: 0; background: var(--go); color: var(--go-ink);
+  }
+  .runbar[data-status="running"] #run, .runbar[data-status="stopping"] #run { background: var(--live-ink); color: #ffffff; }
+  :focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+  .runbar[data-status="running"] :focus-visible { outline-color: var(--live-ink); }
+
+  main { display: grid; gap: 2rem; padding: 1.5rem; max-width: 76rem; margin: 0 auto; }
+  @media (min-width: 62rem) { main { grid-template-columns: minmax(22rem, 30rem) minmax(0, 1fr); align-items: start; } }
+
+  #alert { grid-column: 1 / -1; padding: .7rem 1rem; border-left: 4px solid var(--bad); background: var(--panel); }
+  #alert:empty { display: none; }
+
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 1.75rem; }
+  section { display: grid; gap: .6rem; }
+  label { display: block; }
+  .field { display: grid; gap: .25rem; }
+  .field > span, .hint { font-size: .875rem; color: var(--muted); }
+  input[type="text"], input[type="url"], input[type="number"], select, textarea {
+    width: 100%; padding: .5rem .6rem; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  }
+  textarea { resize: vertical; min-height: 4.2rem; }
+  .row { display: flex; gap: .5rem; align-items: center; }
+  .row > :first-child { flex: 1; min-width: 0; }
+  .row button { flex: none; white-space: nowrap; }
+  .choice { display: grid; grid-template-columns: auto 1fr; column-gap: .6rem; row-gap: .35rem; align-items: start; }
+  .choice input[type="radio"] { margin-top: .35rem; }
+  .choice .detail { grid-column: 2; }
+  .choice.off { opacity: .55; }
+  .numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; }
+  details > summary { cursor: pointer; font-weight: 650; }
+  details[open] > summary { margin-bottom: .75rem; }
+  .ok { color: var(--good); }
+  .bad { color: var(--bad); }
+
+  .output { display: grid; gap: .6rem; min-width: 0; }
+  #log {
+    margin: 0; height: clamp(16rem, calc(100vh - 13rem), 60rem); overflow: auto; padding: .8rem 1rem;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+    font: .8125rem/1.45 ui-monospace, "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    white-space: pre-wrap; overflow-wrap: anywhere;
+  }
+  #log:empty::before { content: "Nothing yet. What the client prints appears here after you start."; color: var(--muted); font-family: system-ui, sans-serif; }
+  footer { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 1rem; align-items: center; font-size: .875rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="runbar" id="runbar" data-status="idle">
+  <span class="lamp" aria-hidden="true"></span>
+  <div class="state" aria-live="polite">
+    <strong id="state-title">Loading</strong>
+    <span id="state-detail"></span>
+  </div>
+  <button id="run" type="button" disabled>Start</button>
+</header>
+
+<main>
+  <p id="alert" role="alert"></p>
+
+  <form id="settings" onsubmit="return false">
+    <fieldset id="fields">
+      <section>
+        <h2>Game</h2>
+        <label class="field"><span>Prompt for the game you opened</span>
+          <select id="game"></select>
+        </label>
+        <label class="field"><span>What the model should do</span>
+          <textarea id="instruction" rows="2" spellcheck="false"></textarea>
+        </label>
+      </section>
+
+      <section>
+        <h2>Game window</h2>
+        <div class="choice" id="choice-window">
+          <input type="radio" name="target" id="target-window" value="window">
+          <label for="target-window">Pick it from the open windows</label>
+          <div class="detail">
+            <div class="row">
+              <select id="window" aria-label="Open windows"></select>
+              <button type="button" id="refresh">Refresh list</button>
+            </div>
+            <p class="hint" id="window-hint"></p>
+          </div>
+        </div>
+        <div class="choice" id="choice-process">
+          <input type="radio" name="target" id="target-process" value="process">
+          <label for="target-process">Find it by the name of its executable</label>
+          <div class="detail">
+            <input type="text" id="process" aria-label="Executable name" placeholder="Cyberpunk2077.exe" spellcheck="false">
+          </div>
+        </div>
+        <div class="choice">
+          <input type="radio" name="target" id="target-manual" value="manual">
+          <label for="target-manual">Use the window in front when the countdown ends</label>
+          <p class="detail hint">Switch to the game yourself during the countdown.</p>
+        </div>
+      </section>
+
+      <section>
+        <h2>Model server</h2>
+        <div class="row">
+          <input type="url" id="server" aria-label="Model server address" placeholder="http://127.0.0.1:8000" spellcheck="false">
+          <button type="button" id="check">Check connection</button>
+        </div>
+        <p class="hint" id="server-status"></p>
+      </section>
+
+      <details>
+        <summary>More settings</summary>
+        <div class="numbers">
+          <label class="field"><span>Countdown (seconds)</span>
+            <input type="number" id="delay" min="0" max="600" step="1" value="5">
+          </label>
+          <label class="field"><span>Step limit (0 = none)</span>
+            <input type="number" id="steps" min="0" step="1" value="0">
+          </label>
+          <label class="field" id="monitor-field"><span>Monitor (1 = primary)</span>
+            <input type="number" id="monitor" min="1" max="16" step="1" value="1">
+          </label>
+        </div>
+      </details>
+
+      <p class="hint" id="session-note"></p>
+    </fieldset>
+  </form>
+
+  <div class="output">
+    <h2>Client output</h2>
+    <pre id="log" tabindex="0" aria-label="Client output"></pre>
+  </div>
+
+  <footer>
+    <h1>Lumine 2 control panel</h1>
+    <button type="button" id="quit">Close the control panel</button>
+  </footer>
+</main>
+
+<script>
+"use strict";
+const token = new URLSearchParams(location.search).get("token") || "";
+const $ = (id) => document.getElementById(id);
+const STORE = "lumine2-panel";
+let options = { games: [] };
+let saved = { instructions: {}, processNames: {} };
+let state = { status: "idle", run: 0 };
+let nextLine = 0, shownRun = 0, closed = false, timer = null;
+
+async function api(path, body) {
+  const request = { headers: { "X-Lumine-Token": token } };
+  if (body !== undefined) {
+    request.method = "POST";
+    request.headers["Content-Type"] = "application/json";
+    request.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, request);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `The control panel answered with status ${response.status}.`);
+  return data;
+}
+
+function remember() {
+  const game = $("game").value;
+  saved.game = game;
+  saved.target = target();
+  saved.server = $("server").value;
+  saved.delay = $("delay").value; saved.steps = $("steps").value; saved.monitor = $("monitor").value;
+  if (game) { saved.instructions[game] = $("instruction").value; saved.processNames[game] = $("process").value; }
+  try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch (error) { /* settings just are not kept */ }
+}
+
+function restore() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORE) || "{}");
+    if (stored && typeof stored === "object") saved = { ...saved, ...stored };
+  } catch (error) { /* start from the defaults */ }
+  saved.instructions = saved.instructions || {}; saved.processNames = saved.processNames || {};
+}
+
+const target = () => (document.querySelector('input[name="target"]:checked') || {}).value || "";
+const gameOptions = () => options.games.find((game) => game.name === $("game").value) || {};
+
+function showGame() {
+  const game = gameOptions();
+  $("instruction").value = saved.instructions[game.name] || game.instruction || "";
+  $("process").value = saved.processNames[game.name] || game.process_name || "";
+  preselectWindow();
+}
+
+function preselectWindow() {
+  const list = $("window");
+  if (list.value) return;
+  const wanted = $("process").value.trim().toLowerCase();
+  const match = wanted && [...list.options].find((option) => option.dataset.process === wanted);
+  if (match) list.value = match.value;
+}
+
+async function loadWindows() {
+  const list = $("window"), previous = list.value;
+  let result;
+  try { result = await api("/api/windows"); } catch (error) { result = { windows: [], error: error.message }; }
+  list.replaceChildren(new Option(result.windows.length ? "Choose the game window" : "No open windows found", ""));
+  for (const entry of result.windows) {
+    const owner = entry.process || entry.wm_class;
+    const option = new Option((entry.title || "(untitled)") + (owner ? `  (${owner})` : ""), String(entry.id));
+    option.dataset.process = (entry.process || "").toLowerCase();
+    list.add(option);
+  }
+  if ([...list.options].some((option) => option.value === previous)) list.value = previous;
+  preselectWindow();
+  const usable = !result.error;
+  for (const id of ["choice-window", "choice-process"]) $(id).classList.toggle("off", !usable);
+  $("target-window").disabled = $("target-process").disabled = !usable;
+  if (!usable && target() !== "manual") $("target-manual").checked = true;
+  $("window-hint").textContent = result.error ||
+    "The game has to be open already. Only X11 and XWayland windows appear, which includes games started through Proton or Wine.";
+}
+
+async function checkServer() {
+  const status = $("server-status");
+  status.className = "hint"; status.textContent = "Checking";
+  try {
+    const result = await api("/api/check-server", { server_url: $("server").value });
+    status.className = result.ok ? "hint ok" : "hint bad"; status.textContent = result.message;
+  } catch (error) { status.className = "hint bad"; status.textContent = error.message; }
+}
+
+function render() {
+  const running = state.status === "running", stopping = state.status === "stopping";
+  $("runbar").dataset.status = closed ? "idle" : state.status;
+  let title = "Ready", detail = "Open the game first, then start.";
+  if (closed) { title = "Closed"; detail = "The control panel has shut down. You can close this tab."; }
+  else if (running) { title = "Running"; detail = `${state.game}. Ctrl+F12 also stops while the game has focus.`; }
+  else if (stopping) { title = "Stopping"; detail = "Releasing keys and mouse buttons."; }
+  else if (state.run && state.exit_code === 0) { title = "Stopped"; detail = "Ready to start again."; }
+  else if (state.run && state.exit_code !== null) { title = "Stopped with an error"; detail = "The last lines of the client output say why."; }
+  $("state-title").textContent = title; $("state-detail").textContent = detail;
+  const button = $("run");
+  button.textContent = running ? "Stop" : stopping ? "Stopping" : "Start";
+  button.disabled = closed || stopping || (!running && !options.games.length);
+  $("fields").disabled = closed || running || stopping;
+  $("quit").disabled = closed;
+}
+
+function appendLog(lines) {
+  if (!lines.length) return;
+  const log = $("log"), follow = log.scrollTop + log.clientHeight >= log.scrollHeight - 24;
+  log.append(lines.join("\n") + "\n");
+  if (follow) log.scrollTop = log.scrollHeight;
+}
+
+async function poll() {
+  clearTimeout(timer);
+  if (closed) return;
+  try {
+    const fresh = await api(`/api/state?after=${nextLine}`);
+    if (fresh.run !== shownRun) {   // a new run: start its output from the top
+      shownRun = fresh.run; $("log").textContent = ""; nextLine = 0;
+      const all = await api("/api/state?after=0");
+      Object.assign(fresh, all);
+    }
+    state = fresh; nextLine = fresh.next_line; appendLog(fresh.lines);
+    render();
+  } catch (error) {
+    closed = true; render();
+    $("alert").textContent = "The control panel no longer answers. Start it again from its terminal or shortcut.";
+    return;
+  }
+  timer = setTimeout(poll, state.status === "idle" ? 1500 : 400);
+}
+
+async function runOrStop() {
+  $("alert").textContent = "";
+  try {
+    if (state.status === "running") { state = await api("/api/stop", {}); }
+    else {
+      remember();
+      const windowId = Number($("window").value);
+      state = await api("/api/start", {
+        game: $("game").value, instruction: $("instruction").value, target: target(),
+        window_id: windowId || null, process_name: $("process").value, server_url: $("server").value,
+        start_delay: Number($("delay").value), max_steps: Number($("steps").value),
+        monitor_index: Number($("monitor").value),
+      });
+    }
+    render(); poll();
+  } catch (error) { $("alert").textContent = error.message; }
+}
+
+async function quit() {
+  try { await api("/api/quit", {}); } catch (error) { /* it is going away either way */ }
+  closed = true; clearTimeout(timer); render();
+}
+
+async function start() {
+  restore();
+  try { options = await api("/api/options"); }
+  catch (error) { $("alert").textContent = error.message; $("state-title").textContent = "Not connected"; return; }
+  if (options.config_error) $("alert").textContent = `config.json cannot be used: ${options.config_error}`;
+  for (const game of options.games) $("game").add(new Option(game.name, game.name));
+  if (options.games.some((game) => game.name === saved.game)) $("game").value = saved.game;
+  $("server").value = saved.server || options.server_url;
+  for (const [id, key] of [["delay", "delay"], ["steps", "steps"], ["monitor", "monitor"]]) if (saved[key]) $(id).value = saved[key];
+  const wayland = options.session === "wayland";
+  $("monitor-field").hidden = wayland;
+  $("session-note").textContent = wayland
+    ? "When you start, the desktop asks which screen to share. Pick the one that shows the game."
+    : "";
+  (document.querySelector(`input[name="target"][value="${saved.target}"]`) || $("target-window")).checked = true;
+  showGame();
+  await loadWindows();
+  render();
+
+  $("game").addEventListener("change", () => { $("window").value = ""; showGame(); remember(); });
+  $("settings").addEventListener("change", remember);
+  $("refresh").addEventListener("click", loadWindows);
+  $("window").addEventListener("change", () => { if ($("window").value) $("target-window").checked = true; });
+  $("process").addEventListener("input", () => { $("target-process").checked = true; });
+  $("check").addEventListener("click", checkServer);
+  $("run").addEventListener("click", runOrStop);
+  $("quit").addEventListener("click", quit);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && state.status === "idle" && !closed) loadWindows(); });
+  checkServer();
+  poll();
+}
+start();
+</script>
+</body>
+</html>
