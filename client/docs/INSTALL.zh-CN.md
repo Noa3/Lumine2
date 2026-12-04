@@ -153,6 +153,16 @@ API 地址的端口应与第 2 步一致；`--start-delay 5` 表示等待 5 秒�
 
 </details>
 
+### 多 GPU
+
+客户端不使用 CUDA，但服务器需要。机器上有多个 NVIDIA GPU 时，在 `client/` 中运行：
+
+```bash
+./.venv/bin/python -m lumine2_client.gpu --shell
+```
+
+它会列出本地 GPU，标记服务器支持的 RTX 5090 / H100，并输出推荐显卡的 `CUDA_VISIBLE_DEVICES`。`--check-server` 用于比较正在运行的服务器 GPU，`--json` 用于脚本。RTX 3080（SM86，10 GB）不受服务器支持。
+
 ## 遇到问题时
 
 | 步骤 | 问题 | 建议处理 |
