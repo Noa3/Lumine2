@@ -1,0 +1,85 @@
+name: Windows client smoke
+
+# Regression check for the Windows client on a real Windows desktop session:
+# the installer, the unit tests and an end-to-end run of run.py against a
+# scripted model server and a stand-in game window (.github/windows-smoke/).
+# The same harness runs against upstream main as a baseline, so a failure
+# can be told apart from one that main already has.
+
+on:
+  push:
+    branches: [ci/windows-smoke]
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Repository to test
+        default: Noa3/Lumine2
+      ref:
+        description: Branch, tag or commit to test
+        default: linux
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: ${{ matrix.target.name }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        target:
+          - name: candidate
+            repository: ${{ inputs.repository || 'Noa3/Lumine2' }}
+            ref: ${{ inputs.ref || 'linux' }}
+          - name: upstream-main
+            repository: LumineResearch/Lumine2
+            ref: main
+    steps:
+      - name: Check out the harness
+        uses: actions/checkout@v4
+        with:
+          path: harness
+
+      - name: Check out ${{ matrix.target.repository }}@${{ matrix.target.ref }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.target.repository }}
+          ref: ${{ matrix.target.ref }}
+          path: target
+
+      - name: Record the tested commit
+        shell: pwsh
+        run: |
+          git -C target log -1 --format='%H %s'
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber | Format-List
+          Get-CimInstance Win32_VideoController | Select-Object Name, CurrentHorizontalResolution, CurrentVerticalResolution | Format-List
+
+      - name: Run client/install.ps1
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File target\client\install.ps1
+
+      - name: Unit tests
+        shell: pwsh
+        working-directory: target/client
+        run: |
+          .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: End-to-end smoke (capture, input, focus, Ctrl+F12)
+        if: always()
+        shell: pwsh
+        run: |
+          target\client\.venv\Scripts\python.exe harness\.github\windows-smoke\smoke.py `
+            --client target\client --out smoke-out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ matrix.target.name }}-${{ matrix.os }}
+          path: smoke-out
+          if-no-files-found: warn
