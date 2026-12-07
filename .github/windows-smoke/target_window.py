@@ -37,6 +37,7 @@ WM_RBUTTONUP = 0x0205
 WM_MOUSEWHEEL = 0x020A
 WM_SETFOCUS = 0x0007
 WM_KILLFOCUS = 0x0008
+WM_TIMER = 0x0113
 WS_OVERLAPPEDWINDOW = 0x00CF0000
 WS_VISIBLE = 0x10000000
 SW_SHOW = 5
@@ -73,6 +74,11 @@ user32.CreateWindowExW.restype = wintypes.HWND
 user32.FillRect.argtypes = [wintypes.HDC, ctypes.POINTER(RECT), wintypes.HBRUSH]
 user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT)]
 gdi32.CreateSolidBrush.restype = wintypes.HBRUSH
+gdi32.GetStockObject.restype = wintypes.HBRUSH
+user32.GetDC.argtypes = [wintypes.HWND]
+user32.GetDC.restype = wintypes.HDC
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
 
 
 def main():
@@ -86,8 +92,25 @@ def main():
     def record(kind, **fields):
         log.write(json.dumps({"t": time.time(), "event": kind, **fields}) + "\n")
 
+    # Like a game, an animated window keeps producing new frames; Windows
+    # Graphics Capture only delivers a frame when the picture changes.
+    animate = len(sys.argv) > 6 and sys.argv[6] == "animate"
+    black = gdi32.GetStockObject(4)  # BLACK_BRUSH
+    block = {"x": 0}
+
     @WNDPROC
     def wndproc(hwnd, message, wparam, lparam):
+        if message == WM_TIMER:
+            rect = RECT()
+            user32.GetClientRect(hwnd, ctypes.byref(rect))
+            dc = user32.GetDC(hwnd)
+            old = RECT(block["x"], 0, block["x"] + 24, 24)
+            user32.FillRect(dc, ctypes.byref(old), brush)
+            block["x"] = (block["x"] + 8) % max(1, rect.right - 24)
+            new = RECT(block["x"], 0, block["x"] + 24, 24)
+            user32.FillRect(dc, ctypes.byref(new), black)
+            user32.ReleaseDC(hwnd, dc)
+            return 0
         if message == WM_ERASEBKGND:
             rect = RECT()
             user32.GetClientRect(hwnd, ctypes.byref(rect))
@@ -123,6 +146,8 @@ def main():
         raise ctypes.WinError(ctypes.get_last_error())
     user32.ShowWindow(hwnd, SW_SHOW)
     user32.SetForegroundWindow(hwnd)
+    if animate:
+        user32.SetTimer(hwnd, 1, 50, None)
     record("created", hwnd=int(hwnd))
     msg = wintypes.MSG()
     while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:

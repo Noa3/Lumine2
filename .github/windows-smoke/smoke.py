@@ -206,7 +206,7 @@ def read_events(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
-def start_target(out_dir, name):
+def start_target(out_dir, name, *, animate=False):
     base = Path(getattr(sys, "_base_executable", sys.executable)).parent
     pythonw = base / "pythonw.exe"
     exe = base / TARGET_EXE
@@ -215,7 +215,7 @@ def start_target(out_dir, name):
     log = out_dir / f"{name}-target.jsonl"
     process = subprocess.Popen([str(exe), str(HERE / "target_window.py"), str(log),
                                 TARGET_TITLE, str(TARGET_SIZE[0]), str(TARGET_SIZE[1]),
-                                f"{TARGET_COLOUR:06X}"])
+                                f"{TARGET_COLOUR:06X}", "animate" if animate else "static"])
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         hwnd = find_window(TARGET_TITLE)
