@@ -16,7 +16,7 @@ on:
         default: Noa3/Lumine2
       ref:
         description: Branch, tag or commit to test
-        default: linux
+        default: client-cli-hooks
 
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         target:
           - name: candidate
             repository: ${{ inputs.repository || 'Noa3/Lumine2' }}
-            ref: ${{ inputs.ref || 'linux' }}
+            ref: ${{ inputs.ref || 'client-cli-hooks' }}
           - name: upstream-main
             repository: LumineResearch/Lumine2
             ref: main

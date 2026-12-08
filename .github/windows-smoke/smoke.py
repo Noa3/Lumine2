@@ -226,15 +226,16 @@ def start_target(out_dir, name, *, animate=False):
     raise RuntimeError("the target window did not appear")
 
 
-def run_client(args, server, name, extra, *, max_steps, timeout, during=None):
+def run_client(args, server, name, extra, *, max_steps, timeout, during=None,
+               target=("--process-name", TARGET_EXE), stdin=subprocess.DEVNULL):
     log_path = args.out / f"{name}-execution.jsonl"
     command = [sys.executable, "run.py", "--game", "genshin_impact_en",
-               "--instruction", "Windows smoke test", "--process-name", TARGET_EXE,
+               "--instruction", "Windows smoke test", *target,
                "--start-delay", "1", "--max-steps", str(max_steps),
                "--model-api-url", server.url, "--execution-data-path", str(log_path), *extra]
     output = (args.out / f"{name}-client.log").open("w", encoding="utf-8")
     process = subprocess.Popen(command, cwd=args.client, stdout=output,
-                               stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                               stderr=subprocess.STDOUT, stdin=stdin,
                                env={**os.environ, "PYTHONUNBUFFERED": "1"})
     try:
         if during is not None:
@@ -250,15 +251,17 @@ def run_client(args, server, name, extra, *, max_steps, timeout, during=None):
     return code, text, lines
 
 
-def scenario(args, server, checks, name, extra, *, max_steps, timeout=120, during=None):
+def scenario(args, server, checks, name, extra, *, max_steps, timeout=120, during=None,
+             by_window_id=False, stdin=subprocess.DEVNULL):
     print(f"--- scenario {name} ---", flush=True)
     server.scenario = name
     process, hwnd, events_path = start_target(args.out, name)
     try:
         centre_pointer(hwnd)
         checks(name, "target window is in the foreground", force_foreground(hwnd))
+        options = {"target": ("--window-id", hex(hwnd))} if by_window_id else {}
         code, text, lines = run_client(args, server, name, extra, max_steps=max_steps,
-                                       timeout=timeout, during=during)
+                                       timeout=timeout, during=during, stdin=stdin, **options)
         time.sleep(0.5)
         events = read_events(events_path)
         return code, text, lines, events
@@ -300,7 +303,10 @@ def main():
     environment = {"platform": platform.platform(), "python": sys.version,
                    "screen": screen, "server": server.url}
     print(json.dumps(environment), flush=True)
-    wanted = set(args.only) if args.only else {"attach", "nocrop", "hotkey"}
+    wanted = set(args.only) if args.only else {"attach", "nocrop", "hotkey", "launcher"}
+    usage = subprocess.run([sys.executable, "run.py", "--help"], cwd=args.client,
+                           capture_output=True, text=True).stdout
+    launcher_options = "--window-id" in usage and "--stop-on-stdin-close" in usage
 
     if "attach" in wanted:
         steps = 8
@@ -345,6 +351,33 @@ def main():
                code)
         checks("hotkey", "it ran before the stop", server.count("hotkey") >= 3,
                server.count("hotkey"))
+
+    if "launcher" in wanted and not launcher_options:
+        print("--- scenario launcher skipped: this client has no --window-id / "
+              "--stop-on-stdin-close ---", flush=True)
+    elif "launcher" in wanted:
+        # What a launcher does: name the window by its handle, keep the client's
+        # standard input open, and close it to stop the run.
+        def close_input(process):
+            deadline = time.monotonic() + 60
+            while server.count("launcher") < 4 and time.monotonic() < deadline:
+                if process.poll() is not None:
+                    return
+                time.sleep(0.1)
+            process.stdin.close()
+
+        code, text, lines, events = scenario(
+            args, server, checks, "launcher", ["--stop-on-stdin-close"], max_steps=0,
+            timeout=90, during=close_input, by_window_id=True, stdin=subprocess.PIPE)
+        checks("launcher", "attached by window id", "Attached to window 0x" in text)
+        checks("launcher", "it ran before the stop", server.count("launcher") >= 4,
+               server.count("launcher"))
+        checks("launcher", "closing standard input stops an unlimited run",
+               code == 0 and "Stopped." in text, code)
+        fractions = server.fractions("launcher")
+        checks("launcher", "frames show the cropped target window",
+               fractions and statistics.median(fractions) >= 0.85, fractions)
+        check_input(checks, "launcher", events)
 
     summary = {"environment": environment, "passed": checks.passed, "checks": checks.items,
                "requests": server.records, "resets": server.resets}
