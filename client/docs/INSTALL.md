@@ -207,6 +207,26 @@ This lets every program of the logged-in user create input devices, which is one
 - **Steam Gaming Mode / gamescope:** not supported; use Desktop Mode and an X11/XWayland game window.
 - **FPS / pointer lock:** set `POINTER_CONFINE=0` if the game needs the pointer outside the selected window.
 
+### Control panel
+
+The optional control panel runs the client from a local web page. Start it from `client/`:
+
+```bash
+bash start-lumine2-gui.sh
+```
+
+It opens the page in Edge, Chrome or Chromium when available, otherwise in the default browser. Choose the game, instruction and game window, then start and stop the run from the panel. `--no-browser` prints the URL instead of opening a browser; `--port` chooses the port. The panel passes `--window-id`, `--manual-focus`, `--stop-on-stdin-close` and the normal client options, so a run started here behaves like a terminal run.
+
+### Multi-GPU
+
+The client does not use CUDA, but the server does. On a machine with several NVIDIA GPUs, run from `client/`:
+
+```bash
+./.venv/bin/python -m lumine2_client.gpu --shell
+```
+
+It lists the local GPUs, marks the RTX 5090 / H100 that the server supports, recommends one (preferring a non-display card) and prints the `CUDA_VISIBLE_DEVICES` export. Use `--check-server` to compare the running server's GPU, and `--json` for scripts. An RTX 3080 (SM86, 10 GB) is not supported by the server.
+
 ### Run
 
 Open the game, enter a playable scene, then run from `client/`:

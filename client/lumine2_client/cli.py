@@ -29,6 +29,9 @@ def parse_args(argv=None):
                         help="Handle of the open game window to focus and control: an HWND on Windows, "
                              "an X11 window id on Linux (decimal or 0x hex); process_name in "
                              "config.json is ignored")
+    target.add_argument("--manual-focus", action="store_true",
+                        help="Control the window that is in front after the start delay; "
+                             "process_name in config.json is ignored")
     parser.add_argument("--game", help="Prompt name in prompts/games/; omit to choose interactively")
     parser.add_argument("--start-delay", type=float, default=5,
                         help="Seconds before focusing/controlling the game (default: %(default)s)")

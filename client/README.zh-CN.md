@@ -64,6 +64,10 @@ API 地址的端口应与第 2 步一致；`--start-delay 5` 表示等待 5 秒�
 
 客户端连接 `MODEL_API_URL` 指定的已启动服务，并加载《赛博朋克 2077》的 system prompt。在倒计时内切到游戏窗口；按 **Ctrl+F12** 或 **Ctrl+C** 停止。任务与进程名可在 [config.json](config.json) 中设置，或使用 `--game`、`--instruction` 和 `--process-name` 参数。
 
+### 控制面板
+
+在 `client/` 中运行 `bash start-lumine2-gui.sh` 启动可选的本地控制面板。它会打开一个本地页面，用于选择游戏、指令和游戏窗口，并启动/停止客户端。选项见[控制面板](docs/INSTALL.zh-CN.md#控制面板)。
+
 ### 可选的推理服务地址
 
 标准流程启动并连接官方 SASH Server。若要在本次运行中连接其他兼容服务，可用 `--model-api-url` 指定服务根地址、`/v1` 根地址，或完整的 `/v1/chat/completions`、`/chat/completions` 地址。以下命令连接已在本机 8765 端口启动的兼容服务。

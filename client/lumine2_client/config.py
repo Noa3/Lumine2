@@ -73,7 +73,9 @@ def apply_config(args, known_games):
 
     if args.instruction is None:
         args.instruction = game_config.get("instruction", config["default_instruction"])
-    if args.process_name is None and getattr(args, "window_id", None) is None:
+    explicit_target = (getattr(args, "window_id", None) is not None
+                       or getattr(args, "manual_focus", False))
+    if args.process_name is None and not explicit_target:
         args.process_name = game_config.get("process_name")
         if args.process_name is not None:
             args.process_name = args.process_name.strip()

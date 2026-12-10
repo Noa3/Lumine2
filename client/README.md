@@ -64,6 +64,10 @@ Match the API port to Server in step 2. `--start-delay 5` waits five seconds bef
 
 Client connects to the already-running service specified by `MODEL_API_URL` and loads the Cyberpunk 2077 prompt. Switch to the game window during the countdown; stop with **Ctrl+F12** or **Ctrl+C**. Set tasks and process names in [config.json](config.json), or use `--game`, `--instruction` and `--process-name`.
 
+### Control panel
+
+Start the optional local control panel from `client/` with `bash start-lumine2-gui.sh`. It opens a local page to choose the game, instruction and game window, then starts and stops the client. See [Control panel](docs/INSTALL.md#control-panel) for the options.
+
 ### Connect to an alternative inference service
 
 Use `--model-api-url` to select a compatible service for one run. The standard setup starts and connects to the official SASH Server. The option accepts a server root, a `/v1` root, or a complete `/v1/chat/completions` or `/chat/completions` URL. This command connects to a compatible local service already running on port 8765.

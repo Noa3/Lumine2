@@ -207,6 +207,26 @@ sudo modprobe uinput && sudo udevadm control --reload-rules && sudo udevadm trig
 - **Steam Gaming Mode / gamescope：** 不支持；请使用桌面模式和 X11/XWayland 游戏窗口。
 - **FPS / 指针锁定：** 如果游戏需要指针离开所选窗口，请设置 `POINTER_CONFINE=0`。
 
+### 控制面板
+
+可选的控制面板在本地网页中运行客户端。在 `client/` 中启动：
+
+```bash
+bash start-lumine2-gui.sh
+```
+
+它会在 Edge、Chrome 或 Chromium 可用时打开页面，否则使用默认浏览器。选择游戏、指令和游戏窗口，然后在面板中启动或停止。`--no-browser` 只打印地址，`--port` 选择端口；面板会传递 `--window-id`、`--manual-focus`、`--stop-on-stdin-close` 和常规客户端选项。
+
+### 多 GPU
+
+客户端不使用 CUDA，但服务器需要。机器上有多个 NVIDIA GPU 时，在 `client/` 中运行：
+
+```bash
+./.venv/bin/python -m lumine2_client.gpu --shell
+```
+
+它会列出本地 GPU，标记服务器支持的 RTX 5090 / H100，推荐一块显卡（优先非显示卡）并输出 `CUDA_VISIBLE_DEVICES`。`--check-server` 用于比较正在运行的服务器 GPU，`--json` 用于脚本。RTX 3080（SM86，10 GB）不受服务器支持。
+
 ### 运行
 
 打开游戏并进入可操作的场景，然后在 `client/` 目录执行：
