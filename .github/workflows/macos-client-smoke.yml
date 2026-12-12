@@ -1,0 +1,51 @@
+name: macOS client smoke
+
+# Fork-only: probes ScreenCaptureKit and Quartz input on GitHub's Apple-Silicon runners
+# (spike), then runs the candidate client's tests and an end-to-end smoke. Not for upstream.
+
+on:
+  push:
+    branches: [ci/macos-client]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch of Noa3/Lumine2 to test
+        default: macos-client
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+      - name: Machine
+        run: |
+          sw_vers; uname -m; system_profiler SPDisplaysDataType | sed -n 1,25p
+          defaults read ~/Library/Preferences/com.apple.HIToolbox AppleSelectedInputSources || true
+          ps -o pid,ppid,user,comm -p $$ -p $PPID || true
+      - name: Probe environment
+        env:
+          UV_MANAGED_PYTHON: "1"  # the interpreter type client/install.sh uses
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          ~/.local/bin/uv venv --python 3.13 --seed probe-venv
+          probe-venv/bin/python -m pip install -q pyobjc-framework-Quartz pyobjc-framework-ScreenCaptureKit pyobjc-framework-CoreMedia pyobjc-framework-ApplicationServices pyobjc-framework-libdispatch numpy psutil
+          probe-venv/bin/python -c "import sys; print(sys.version, sys.base_prefix)"
+          probe-venv/bin/python -m pip list | grep -i -E 'pyobjc|numpy|psutil'
+      - name: Spike probe (P1-P8)
+        run: probe-venv/bin/python harness/.github/macos-smoke/probe.py --out out/probe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-smoke-${{ matrix.os }}
+          path: out
