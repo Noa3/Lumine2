@@ -56,6 +56,16 @@ supported" (run 1), so the matrix is macos-15 + macos-26.
 6. `macos_input`: no change (key table, flags, deltas, drag types, wheel sign and release proved).
 7. End-to-end smoke (C9): check mouse motion on `appkit_target.py`, keep Tk for the text check.
 
+## End-to-end (C9) with the adapted client
+
+[Run 48934809108](https://github.com/Noa3/Lumine2/actions/runs/48934809108) tested `macos-client`
+at ae408cc on both runners, all steps green: `client/install.sh` finished without permission
+warnings; the client suite ran 177 tests, OK (skipped=85, the Linux-only tests); `smoke.py`
+passed all 14 checks. `run.py --window-id` attached to the AppKit stand-in, sent 4 frames
+(960x720, the whole 1024x768 display, stand-in visible, cursor drawn), pressed and released W,
+clicked, and moved the mouse 24 times with raw deltas of (10, 5) and (-10, -5); nothing was
+held after exit. A posted Ctrl+F12 stopped an unlimited run 0.4 s later with exit code 0.
+
 ## Not covered by the runners
 
 Retina scaling (runner displays are 1x), natural-scrolling devices, Apple keyboards where F12
