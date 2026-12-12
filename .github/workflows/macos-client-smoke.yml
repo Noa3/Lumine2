@@ -69,6 +69,17 @@ jobs:
       - name: End-to-end smoke
         if: ${{ !cancelled() }}
         run: probe-venv/bin/python harness/.github/macos-smoke/smoke.py --client target/client --out out/e2e
+      - name: Focus and Retina smoke (the candidate's tests/macos_focus_smoke.py)
+        if: ${{ !cancelled() && hashFiles('target/client/tests/macos_focus_smoke.py') != '' }}
+        working-directory: target/client
+        run: |
+          set -o pipefail
+          echo y | ./.venv/bin/python tests/macos_focus_smoke.py 2>&1 | tee "$GITHUB_WORKSPACE/out/focus-smoke.log"
+      - name: Focus read timing
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          target/client/.venv/bin/python harness/.github/macos-smoke/focus_timing.py --client target/client 2>&1 | tee out/focus-timing.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

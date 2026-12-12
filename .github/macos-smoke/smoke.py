@@ -39,7 +39,6 @@ import Quartz
 
 HERE = Path(__file__).resolve().parent
 TARGET_TITLE = "Lumine smoke target"
-TARGET_COLOUR = 0xFF00FF  # magenta, rare on a desktop
 KVK_W, KVK_CONTROL, KVK_F12 = 0x0D, 0x3B, 0x6F
 
 ACTIONS = [
@@ -114,9 +113,11 @@ class ModelServer:
         record = {"scenario": self.scenario, "received": time.time()}
         if image:
             frame = cv2.imdecode(np.frombuffer(base64.b64decode(image), np.uint8),
-                                 cv2.IMREAD_COLOR)
-            b, g, r = TARGET_COLOUR & 255, (TARGET_COLOUR >> 8) & 255, TARGET_COLOUR >> 16
-            close = np.all(np.abs(frame.astype(int) - (b, g, r)) < 40, axis=2)
+                                 cv2.IMREAD_COLOR).astype(int)
+            # Colour-managed displays shift pure magenta: a 2x MacBook Pro display gave
+            # BGR (247, 51, 234), outside a fixed +-40 around (255, 0, 255).
+            b, g, r = frame[:, :, 0], frame[:, :, 1], frame[:, :, 2]
+            close = (b > 170) & (r > 170) & (g < 110)
             record.update(width=int(frame.shape[1]), height=int(frame.shape[0]),
                           target_fraction=round(float(close.mean()), 4),
                           mean_bgr=[round(float(v), 1) for v in frame.mean(axis=(0, 1))])
