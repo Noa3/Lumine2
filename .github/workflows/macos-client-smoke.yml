@@ -23,7 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15, macos-26]
+        # macos-14 is retired: run 48932700617 failed with "The configuration
+        # 'macos-14-arm64-us-default' is not supported".
+        os: [macos-15, macos-26]
     steps:
       - uses: actions/checkout@v4
         with:

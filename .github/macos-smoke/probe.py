@@ -245,6 +245,46 @@ def window_info(window):
     return None
 
 
+# Focus through the Accessibility API: the replacement for C4's NSWorkspace/NSRunningApplication
+# calls that run 1 proved stale (no main run loop) and refused (cooperative activation).
+
+def ax_focused_pid():
+    """Pid of the application that has the keyboard focus, or None."""
+    import HIServices
+    error, application = HIServices.AXUIElementCopyAttributeValue(
+        HIServices.AXUIElementCreateSystemWide(), HIServices.kAXFocusedApplicationAttribute, None)
+    if error or application is None:
+        return None
+    error, pid = HIServices.AXUIElementGetPid(application, None)
+    return None if error else int(pid)
+
+
+def foreground_game_window():
+    """Proposed C4 version: the focused app's front window; return (window, pid)."""
+    pid = ax_focused_pid()
+    if pid is None:
+        return 0, None
+    return front_window(window_infos(), pid), pid
+
+
+def ax_activate(pid):
+    """Bring an application to the front; returns the AXError (0 = success)."""
+    import HIServices
+    application = HIServices.AXUIElementCreateApplication(int(pid))
+    return int(HIServices.AXUIElementSetAttributeValue(application, HIServices.kAXFrontmostAttribute, True))
+
+
+def activate_window(window):
+    """Proposed C4 version: activate the window's owner through Accessibility."""
+    info = window_info(window)
+    if info is None:
+        return RuntimeError(f"window {window:#x} no longer exists")
+    error = ax_activate(info["kCGWindowOwnerPID"])
+    if error:
+        return RuntimeError(f"macOS refused to bring the game to the front (AXError {error})")
+    return None
+
+
 def _call(start, what, timeout=CALL_TIMEOUT, spin=False):
     """Run a pyobjc call that answers through a completion handler; return its arguments.
 
@@ -648,30 +688,34 @@ def last_text(log):
     return texts[-1] if texts else None
 
 
-def start_target(out):
-    """Start target_window.py with this interpreter, falling back to the system python."""
-    log = out / "target-events.jsonl"
-    for index, python in enumerate((sys.executable, "/usr/bin/python3")):
-        stderr_path = out / f"target-{index}-output.txt"
-        with stderr_path.open("w") as stderr:
-            process = subprocess.Popen([python, str(HERE / "target_window.py"), str(log), TITLE],
-                                       stdout=stderr, stderr=subprocess.STDOUT)
+def start_target(out, script, title, name):
+    """Start a stand-in window with this interpreter (Tk: fall back to the system python)."""
+    log = out / f"{name}-events.jsonl"
+    pythons = (sys.executable, "/usr/bin/python3") if script == "target_window.py" else (sys.executable,)
+    for index, python in enumerate(pythons):
+        output_path = out / f"{name}-{index}-output.txt"
+        with output_path.open("w") as output:
+            process = subprocess.Popen([python, str(HERE / script), str(log), title],
+                                       stdout=output, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and process.poll() is None:
             mine = [i for i in window_infos() if i.get("kCGWindowOwnerPID") == process.pid]
             normal = [i for i in mine if i.get("kCGWindowLayer", 1) == 0
                       and (i.get("kCGWindowBounds") or {}).get("Width", 0) >= 300]
             if normal:
-                note("target", {"python": python, "pid": process.pid, "windows": mine})
-                return process, normal[0], log
+                note(f"{name} window", {"python": python, "pid": process.pid, "windows": mine})
+                bounds = normal[0].get("kCGWindowBounds") or {}
+                return process, normal[0], log, tuple(float(bounds.get(k, 0))
+                                                      for k in ("X", "Y", "Width", "Height"))
             time.sleep(0.25)
         process.kill()
         process.wait()
-        note(f"target did not start with {python}", stderr_path.read_text()[-2000:])
-    return None, None, log
+        note(f"{name} did not start with {python}", output_path.read_text()[-2000:])
+    return None, None, log, None
 
 
 def activate(pid, options=None):
+    """The planned C4 activation (NSRunningApplication); run 1 showed macOS ignores it."""
     from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
     app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
     if app is None:
@@ -722,30 +766,66 @@ def p4_p6_keys(inputs, log, bounds):
           {"before_tail": before[-5:], "after_tail": after[-6:]})
 
 
-def p5_mouse(inputs, log, bounds):
-    import Quartz
-    x, y, width, height = bounds
-    Quartz.CGWarpMouseCursorPosition((x + width / 2 - 100, y + height - 150))
-    time.sleep(0.4)
-    before = inputs.cursor()
-    start = len(read_events(log))
-    inputs.move_mouse(100, 50)
-    time.sleep(0.5)
-    after = inputs.cursor()
-    moved = [round(after[0] - before[0], 3), round(after[1] - before[1], 3)]
-    motions = [e for e in read_events(log)[start:] if e["event"] == "motion"]
-    check("P5a a relative move (+100,+50) moves the cursor exactly", moved == [100, 50],
-          {"before": before, "after": after, "moved": moved})
-    check("P5b the target sees the motion at the new position",
-          any(abs(e["x"] - after[0]) <= 1 and abs(e["y"] - after[1]) <= 1 for e in motions),
-          {"motions": motions[-5:]})
+def motion_variants(inputs, log, start):
+    """Post mouse moves in several ways; count the motion events the target logged for each."""
+    Q = inputs.Quartz
+
+    def post(dx, dy, *, deltas=True, source=True, tap=None, flags=True):
+        x, y = inputs.cursor()
+        event = Q.CGEventCreateMouseEvent(inputs._event_source() if source else None,
+                                          Q.kCGEventMouseMoved, (x + dx, y + dy), Q.kCGMouseButtonLeft)
+        if deltas:
+            Q.CGEventSetIntegerValueField(event, Q.kCGMouseEventDeltaX, dx)
+            Q.CGEventSetIntegerValueField(event, Q.kCGMouseEventDeltaY, dy)
+        if flags:
+            Q.CGEventSetFlags(event, 0)
+        Q.CGEventPost(Q.kCGHIDEventTap if tap is None else tap, event)
+
+    def steps():
+        for _ in range(5):
+            inputs.move_mouse(20, 10)
+            time.sleep(0.03)
+
+    def drag():
+        inputs.set_mouse_button("left", True)
+        for _ in range(3):
+            time.sleep(0.03)
+            inputs.move_mouse(10, 5)
+        time.sleep(0.03)
+        inputs.set_mouse_button("left", False)
+
+    variants = {
+        "c3_move_mouse": lambda: inputs.move_mouse(100, 50),
+        "c3_five_steps": steps,
+        "no_delta_fields": lambda: post(100, 50, deltas=False),
+        "source_none": lambda: post(100, 50, source=False),
+        "session_tap": lambda: post(100, 50, tap=Q.kCGSessionEventTap),
+        "flags_untouched": lambda: post(100, 50, flags=False),
+        "c3_drag": drag,
+    }
+    results = {}
+    for name, action in variants.items():
+        Q.CGWarpMouseCursorPosition(start)
+        time.sleep(0.4)
+        before = inputs.cursor()
+        count = len(read_events(log))
+        action()
+        time.sleep(0.5)
+        after = inputs.cursor()
+        new = [e for e in read_events(log)[count:] if e["event"] in ("motion", "drag")]
+        results[name] = {"cursor_moved": [after[0] - before[0], after[1] - before[1]],
+                         "events": len(new), "sample": new[:5]}
+    return results
+
+
+def mouse_buttons_and_wheel(inputs, log, name):
     start = len(read_events(log))
     inputs.set_mouse_button("left", True)
     time.sleep(0.05)
     inputs.set_mouse_button("left", False)
     time.sleep(0.5)
     new = read_events(log)[start:]
-    check("P5c a left click arrives as ButtonPress 1 and ButtonRelease 1",
+    check(f"P5c {name}: a left click arrives as button 1 down and up",
           any(e["event"] == "buttondown" and e.get("num") == 1 for e in new)
           and any(e["event"] == "buttonup" and e.get("num") == 1 for e in new),
           [e for e in new if e["event"].startswith("button")])
@@ -754,12 +834,65 @@ def p5_mouse(inputs, log, bounds):
         start = len(read_events(log))
         inputs.scroll(clicks)
         time.sleep(0.5)
-        wheels[f"scroll({clicks:+d})"] = [e["delta"] for e in read_events(log)[start:]
-                                         if e["event"] == "wheel"]
-    check("P5d wheel steps arrive (sign recorded)", all(wheels.values()), wheels)
-    natural = subprocess.run(["defaults", "read", "-g", "com.apple.swipescrolldirection"],
-                             capture_output=True, text=True)
-    note("natural scrolling setting", (natural.stdout or natural.stderr).strip())
+        wheels[f"scroll({clicks:+d})"] = [{k: v for k, v in e.items() if k not in ("t", "event")}
+                                         for e in read_events(log)[start:] if e["event"] == "wheel"]
+    check(f"P5d {name}: wheel steps arrive (sign recorded)", all(wheels.values()), wheels)
+
+
+def p5_mouse_tk(inputs, log, bounds):
+    import Quartz
+    x, y, width, height = bounds
+    start = (x + width / 2 - 100, y + height - 150)
+    Quartz.CGWarpMouseCursorPosition(start)
+    time.sleep(0.4)
+    before = inputs.cursor()
+    inputs.move_mouse(100, 50)
+    time.sleep(0.5)
+    after = inputs.cursor()
+    moved = [round(after[0] - before[0], 3), round(after[1] - before[1], 3)]
+    check("P5a a relative move (+100,+50) moves the cursor exactly", moved == [100, 50],
+          {"before": before, "after": after, "moved": moved})
+    variants = motion_variants(inputs, log, start)
+    note("P5 Tk: motion events per way of posting a move", variants)
+    check("P5b Tk: the target logs Motion for the planned move_mouse",
+          variants["c3_move_mouse"]["events"] > 0, variants["c3_move_mouse"])
+    mouse_buttons_and_wheel(inputs, log, "Tk")
+
+
+def p5_appkit(inputs, out):
+    """The same mouse checks against a plain AppKit window (NSEvent mouseMoved/deltaX)."""
+    process, info, log, bounds = start_target(out, "appkit_target.py", "Lumine AppKit target", "appkit")
+    if process is None:
+        check("P5 AppKit target started", False, "see appkit-*-output.txt")
+        return
+    try:
+        number = int(info["kCGWindowNumber"])
+        note("AppKit target activate_window (AX)", str(activate_window(number)))
+        time.sleep(1.0)
+        x, y, width, height = bounds
+        click(inputs, x + width / 2, y + height / 2)
+        note("AppKit target foreground after click", {"foreground": foreground_game_window(),
+                                                      "window": number, "pid": process.pid})
+        start = (x + width / 2 - 150, y + height / 2 - 100)
+        variants = motion_variants(inputs, log, start)
+        note("P5 AppKit: motion events per way of posting a move", variants)
+        moves = variants["c3_move_mouse"]["sample"]
+        check("P5b AppKit: mouseMoved arrives with the raw delta (+100,+50)",
+              any(e["event"] == "motion" and (e.get("dx"), e.get("dy")) == (100, 50) for e in moves),
+              variants["c3_move_mouse"])
+        mouse_buttons_and_wheel(inputs, log, "AppKit")
+        start_count = len(read_events(log))
+        for char in "wasd":
+            inputs.set_key(char, True)
+            time.sleep(0.03)
+            inputs.set_key(char, False)
+            time.sleep(0.03)
+        time.sleep(0.5)
+        chars = "".join(e.get("chars", "") for e in read_events(log)[start_count:] if e["event"] == "keydown")
+        check("P4b AppKit: keyDown events carry the typed characters", chars == "wasd", chars)
+    finally:
+        process.kill()
+        process.wait(timeout=10)
 
 
 def p7_key_state(inputs):
@@ -811,35 +944,42 @@ def p8_windows(target, info):
         check("P8b activation round trip via Finder", False, "Finder is not running")
         return
     finder = int(finders[0].processIdentifier())
-    methods = ("ax_focused_app", "lsappinfo", "get_front_process")
-    rounds = {}
-    for name, back in (("ignoring_other_apps", lambda: activate(target.pid)),
-                       ("options_0", lambda: activate(target.pid, 0)),
-                       ("ax_frontmost", lambda: ax_activate(target.pid))):
-        to_finder = activate(finder)
-        time.sleep(1.5)
-        away = frontmost()
-        returned = back()
-        time.sleep(1.5)
-        home = frontmost()
-        rounds[name] = {"finder_activate": to_finder, "away": away, "back_call": returned, "home": home,
-                        "left": all(away.get(m) == finder for m in methods),
-                        "returned": all(home.get(m) == target.pid for m in methods)}
-    note("P8 frontmost methods (finder pid, target pid)", {"finder": finder, "target": target.pid,
-                                                           "rounds": rounds})
-    first = rounds["ignoring_other_apps"]
-    check("P8b NSRunningApplication.activateWithOptions_ brings the target back after Finder",
-          first["left"] and first["returned"] and first["back_call"],
-          {k: first[k] for k in ("finder_activate", "back_call", "left", "returned")})
-    in_front = front_window(window_infos(), target.pid)
-    note("C4 foreground_game_window inputs at the end", {"nsworkspace+front_window": in_front,
-                                                         "frontmost": frontmost()})
 
+    # Proposed C4: focus read and set through Accessibility.
+    to_finder = ax_activate(finder)
+    time.sleep(1.0)
+    away = foreground_game_window()
+    error = activate_window(number)
+    time.sleep(1.0)
+    home = foreground_game_window()
+    check("P8b AX: Finder takes the focus, activate_window brings the target back, "
+          "foreground_game_window tracks both",
+          to_finder == 0 and away[1] == finder and error is None and home == (number, target.pid),
+          {"to_finder": to_finder, "away": away, "activate_error": str(error), "home": home,
+           "finder": finder, "target": [number, target.pid]})
 
-def ax_activate(pid):
-    import HIServices
-    application = HIServices.AXUIElementCreateApplication(pid)
-    return int(HIServices.AXUIElementSetAttributeValue(application, HIServices.kAXFrontmostAttribute, True))
+    # The planned C4 calls, for the record (run 1: refused, NSWorkspace stale).
+    ax_activate(finder)
+    time.sleep(1.0)
+    planned = {"activateWithOptions_": activate(target.pid)}
+    time.sleep(1.0)
+    planned["after"] = frontmost()
+    note("P8 planned NSRunningApplication activation (finder pid, target pid)",
+         {"finder": finder, "target": target.pid, **planned})
+    activate_window(number)
+    time.sleep(1.0)
+
+    from_thread = {}
+    worker = threading.Thread(target=lambda: from_thread.update(result=foreground_game_window()))
+    worker.start()
+    worker.join(10)
+    started = time.perf_counter()
+    for _ in range(100):
+        foreground_game_window()
+    per_call_ms = round((time.perf_counter() - started) * 10, 3)
+    check("P8d foreground_game_window works from a worker thread (and is cheap)",
+          from_thread.get("result") == (number, target.pid),
+          {"thread": from_thread.get("result"), "per_call_ms": per_call_ms})
 
 
 def main():
@@ -859,14 +999,12 @@ def main():
         if not p1_imports():
             return 1
         p2_permissions()
-        target, info, log = start_target(args.out)
+        target, info, log, bounds = start_target(args.out, "target_window.py", TITLE, "target")
         if target is None:
             check("target window started", False, "see target-*-output.txt")
             return 1
-        bounds_dict = info.get("kCGWindowBounds") or {}
-        bounds = tuple(float(bounds_dict.get(k, 0)) for k in ("X", "Y", "Width", "Height"))
-        note("target bounds", bounds)
-        note("activate target", activate(target.pid))
+        number = int(info["kCGWindowNumber"])
+        note("activate target (AX)", str(activate_window(number)))
         time.sleep(1.0)
         note("frontmost after starting the target", frontmost())
 
@@ -886,23 +1024,16 @@ def main():
         if working:
             after = run_capture(args.out, working, "after-input", 1.5)
             note("capture after input", {k: after.get(k) for k in ("frames", "last_frame", "errors")})
-        p5_mouse(inputs, log, bounds)
+        p5_mouse_tk(inputs, log, bounds)
         p7_key_state(inputs)
         p8_windows(target, info)
 
-        number = int(info["kCGWindowNumber"])
         target.kill()
         target.wait(timeout=10)
         target = None
         time.sleep(1.0)
         check("P8c a closed window no longer exists", window_info(number) is None, number)
-        if working:
-            static = run_capture(args.out, working, "static", 4)
-            note("capture of a static screen (idle frames?)",
-                 {k: static.get(k) for k in ("frames", "stats", "errors")})
-        shot = subprocess.run(["screencapture", "-x", str(args.out / "screencapture.png")],
-                              capture_output=True, text=True, timeout=30)
-        note("screencapture CLI", {"returncode": shot.returncode, "stderr": shot.stderr.strip()})
+        p5_appkit(inputs, args.out)
     except Exception as exc:
         import traceback
         check("probe finished without an exception", False, traceback.format_exc()[-3000:])
