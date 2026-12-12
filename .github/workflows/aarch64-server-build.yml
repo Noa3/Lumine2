@@ -1,0 +1,74 @@
+name: Server build on Linux aarch64
+
+# Fork-only evidence for the DGX Spark PR: installs CUDA 13.0 (sbsa), PyTorch cu130
+# and the server package with its source-built extensions on an arm64 runner without
+# a GPU, then runs the CPU unit suite. Not meant for upstream.
+
+on:
+  push:
+    branches: [ci/aarch64-server-build]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch of Noa3/Lumine2 to build
+        default: dgx-spark-install
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Noa3/Lumine2
+          ref: ${{ inputs.ref || 'dgx-spark-install' }}
+          path: target
+      - name: Machine
+        run: |
+          uname -m; nproc; free -g; df -h /
+          git -C target log -1 --format='%H %s'
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          df -h /
+      - name: CUDA Toolkit 13.0 (sbsa repository, as install.sh uses on aarch64)
+        run: |
+          curl -fsSL -o /tmp/keyring.deb https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/sbsa/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i /tmp/keyring.deb
+          sudo apt-get update
+          sudo apt-get install -y cuda-toolkit-13-0
+          /usr/local/cuda-13.0/bin/nvcc --version
+          df -h /
+      - name: Python 3.13 and PyTorch cu130
+        working-directory: target/server
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          ~/.local/bin/uv venv --python 3.13 --seed .venv
+          .venv/bin/python -m pip install --upgrade pip setuptools wheel packaging ninja
+          .venv/bin/python -m pip install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+      - name: Server package (flash-attn for SM120 and causal-conv1d from source)
+        working-directory: target/server
+        env:
+          CUDA_HOME: /usr/local/cuda-13.0
+          FLASH_ATTN_CUDA_ARCHS: "120"
+          MAX_JOBS: "3"
+          NVCC_THREADS: "1"
+        run: |
+          export PATH=$CUDA_HOME/bin:$PATH
+          time .venv/bin/python -m pip install --no-build-isolation -e .
+          .venv/bin/python -m pip list | grep -Ei 'torch|triton|flash|causal|cutlass|tvm|cuda-bindings|fla'
+      - name: Compiled GPU code targets
+        working-directory: target/server
+        run: |
+          for so in $(find .venv -name 'flash_attn_2_cuda*.so' -o -name 'causal_conv1d_cuda*.so'); do
+            echo "== $so"; /usr/local/cuda-13.0/bin/cuobjdump --list-elf "$so" | sed 's/.*\.\(sm_[0-9a-z]*\)\..*/\1/' | sort | uniq -c
+          done
+      - name: CPU unit suite
+        working-directory: target/server
+        env:
+          CUDA_VISIBLE_DEVICES: ""
+        shell: bash
+        run: .venv/bin/python -m unittest discover -s tests 2>&1 | tail -30
