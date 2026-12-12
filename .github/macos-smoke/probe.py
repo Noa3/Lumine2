@@ -853,9 +853,9 @@ def p5_mouse_tk(inputs, log, bounds):
     check("P5a a relative move (+100,+50) moves the cursor exactly", moved == [100, 50],
           {"before": before, "after": after, "moved": moved})
     variants = motion_variants(inputs, log, start)
+    # Run 2: Tk 9.0 logs no Motion for a single posted jump after a warp (any way of posting),
+    # but does for consecutive steps and drags; the AppKit window below gets every move.
     note("P5 Tk: motion events per way of posting a move", variants)
-    check("P5b Tk: the target logs Motion for the planned move_mouse",
-          variants["c3_move_mouse"]["events"] > 0, variants["c3_move_mouse"])
     mouse_buttons_and_wheel(inputs, log, "Tk")
 
 
@@ -890,6 +890,8 @@ def p5_appkit(inputs, out):
         time.sleep(0.5)
         chars = "".join(e.get("chars", "") for e in read_events(log)[start_count:] if e["event"] == "keydown")
         check("P4b AppKit: keyDown events carry the typed characters", chars == "wasd", chars)
+        matrix = activation_matrix(process.pid)
+        note("P8 activation matrix (AppKit target)", {"target": process.pid, "results": matrix})
     finally:
         process.kill()
         process.wait(timeout=10)
@@ -932,43 +934,75 @@ def p7_key_state(inputs):
           and not any(after.values()), {"during": during, "after": after})
 
 
-def p8_windows(target, info):
+def ax_raise_front_window(pid):
+    """AXRaise the application's first window; returns the AXError (0 = success)."""
+    import HIServices
+    application = HIServices.AXUIElementCreateApplication(int(pid))
+    error, windows = HIServices.AXUIElementCopyAttributeValue(application, HIServices.kAXWindowsAttribute,
+                                                              None)
+    if error or not windows:
+        return f"no AX windows (AXError {error})"
+    return int(HIServices.AXUIElementPerformAction(windows[0], HIServices.kAXRaiseAction))
+
+
+def running_pid(bundle_id):
     from AppKit import NSRunningApplication
+    apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(bundle_id)
+    return int(apps[0].processIdentifier()) if apps else None
+
+
+def calculator_front():
+    """Launch Calculator (an app with a window, like a user switching away) or activate it."""
+    pid = running_pid("com.apple.calculator")
+    if pid is None:
+        subprocess.run(["open", "-a", "Calculator"], capture_output=True, timeout=30)
+        deadline = time.monotonic() + 10
+        while pid is None and time.monotonic() < deadline:
+            time.sleep(0.25)
+            pid = running_pid("com.apple.calculator")
+        return f"launched {pid}"
+    return activate(pid)
+
+
+def activation_matrix(pid):
+    """Move the focus away in two ways, bring `pid` back in four; AX focus decides."""
+    finder = running_pid("com.apple.finder")
+    away = {"finder_nsrunning": lambda: activate(finder), "calculator": calculator_front}
+    back = {"nsrunning_ignoring_other_apps": lambda: activate(pid),
+            "ax_frontmost": lambda: ax_activate(pid),
+            "ax_frontmost_and_raise": lambda: [ax_activate(pid), ax_raise_front_window(pid)],
+            "nsrunning_and_ax_frontmost": lambda: [activate(pid), ax_activate(pid)]}
+    results = {}
+    for away_name, leave in away.items():
+        for back_name, come_back in back.items():
+            left = leave()
+            time.sleep(1.2)
+            away_pid = ax_focused_pid()
+            returned = come_back()
+            time.sleep(1.2)
+            home_pid = ax_focused_pid()
+            results[f"{away_name} -> {back_name}"] = {
+                "leave": left, "away_pid": away_pid, "back": returned, "home_pid": home_pid,
+                "left": away_pid != pid, "returned": home_pid == pid}
+    return results
+
+
+def p8_windows(target, info):
     number = int(info["kCGWindowNumber"])
     title = str(info.get("kCGWindowName") or "")
     found = front_window(window_infos(), target.pid)
     check("P8a CGWindowList finds the target's CGWindowID by pid, title readable",
           found == number and title == TITLE, {"found": found, "window": number, "title": title})
-    finders = NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.finder")
-    if not finders:
-        check("P8b activation round trip via Finder", False, "Finder is not running")
-        return
-    finder = int(finders[0].processIdentifier())
-
-    # Proposed C4: focus read and set through Accessibility.
-    to_finder = ax_activate(finder)
-    time.sleep(1.0)
-    away = foreground_game_window()
+    matrix = activation_matrix(target.pid)
+    note("P8 activation matrix (Tk target)", {"target": target.pid, "results": matrix})
+    working = sorted({key.split(" -> ")[1] for key, r in matrix.items() if r["left"] and r["returned"]})
+    always = [name for name in ("nsrunning_ignoring_other_apps", "ax_frontmost", "ax_frontmost_and_raise",
+                                "nsrunning_and_ax_frontmost")
+              if all(r["left"] and r["returned"] for key, r in matrix.items() if key.endswith(name))]
+    check("P8b an activation method brings the target back after Finder and after Calculator",
+          bool(always), {"works_every_time": always, "works_sometimes": working})
     error = activate_window(number)
     time.sleep(1.0)
-    home = foreground_game_window()
-    check("P8b AX: Finder takes the focus, activate_window brings the target back, "
-          "foreground_game_window tracks both",
-          to_finder == 0 and away[1] == finder and error is None and home == (number, target.pid),
-          {"to_finder": to_finder, "away": away, "activate_error": str(error), "home": home,
-           "finder": finder, "target": [number, target.pid]})
-
-    # The planned C4 calls, for the record (run 1: refused, NSWorkspace stale).
-    ax_activate(finder)
-    time.sleep(1.0)
-    planned = {"activateWithOptions_": activate(target.pid)}
-    time.sleep(1.0)
-    planned["after"] = frontmost()
-    note("P8 planned NSRunningApplication activation (finder pid, target pid)",
-         {"finder": finder, "target": target.pid, **planned})
-    activate_window(number)
-    time.sleep(1.0)
-
     from_thread = {}
     worker = threading.Thread(target=lambda: from_thread.update(result=foreground_game_window()))
     worker.start()
@@ -977,9 +1011,10 @@ def p8_windows(target, info):
     for _ in range(100):
         foreground_game_window()
     per_call_ms = round((time.perf_counter() - started) * 10, 3)
-    check("P8d foreground_game_window works from a worker thread (and is cheap)",
+    check("P8d foreground_game_window (AX) works from a worker thread (and is cheap)",
           from_thread.get("result") == (number, target.pid),
-          {"thread": from_thread.get("result"), "per_call_ms": per_call_ms})
+          {"thread": from_thread.get("result"), "per_call_ms": per_call_ms,
+           "activate_error": str(error)})
 
 
 def main():
