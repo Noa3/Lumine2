@@ -30,10 +30,14 @@ jobs:
         run: |
           uname -m; nproc; free -g; df -h /
           git -C target log -1 --format='%H %s'
-      - name: Free disk space
+      - name: Free disk space and add swap
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
-          df -h /
+          # The first run was killed (exit 143) one minute into the flash-attn build with
+          # MAX_JOBS=3 on this 16 GB runner; give nvcc room instead of failing on memory.
+          sudo fallocate -l 16G /swapfile-build && sudo chmod 600 /swapfile-build
+          sudo mkswap /swapfile-build && sudo swapon /swapfile-build
+          df -h /; free -g
       - name: CUDA Toolkit 13.0 (sbsa repository, as install.sh uses on aarch64)
         run: |
           curl -fsSL -o /tmp/keyring.deb https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/sbsa/cuda-keyring_1.1-1_all.deb
@@ -54,11 +58,15 @@ jobs:
         env:
           CUDA_HOME: /usr/local/cuda-13.0
           FLASH_ATTN_CUDA_ARCHS: "120"
-          MAX_JOBS: "3"
+          MAX_JOBS: "2"
           NVCC_THREADS: "1"
         run: |
           export PATH=$CUDA_HOME/bin:$PATH
+          # Log memory while compiling, so a kill can be told apart from a compiler error.
+          ( while sleep 60; do echo "[mem] $(date +%T) $(free -m | awk '/Mem:/{print "used " $3 " MiB"} /Swap:/{print "swap " $3 " MiB"}' | tr '\n' ' ')"; done ) &
+          MEMLOG=$!
           time .venv/bin/python -m pip install --no-build-isolation -e .
+          kill "$MEMLOG" || true
           .venv/bin/python -m pip list | grep -Ei 'torch|triton|flash|causal|cutlass|tvm|cuda-bindings|fla'
       - name: Compiled GPU code targets
         working-directory: target/server
