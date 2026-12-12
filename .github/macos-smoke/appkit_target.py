@@ -1,5 +1,8 @@
-"""Second stand-in window for the macOS probe, in plain AppKit (a native Mac game reads
-NSEvents like this): logs mouse and key events, including the raw mouse deltas, as JSON lines.
+"""Stand-in game window in plain AppKit (a native Mac game reads NSEvents like this).
+
+Logs mouse and key events as JSON lines, including the raw mouse deltas that games
+with a hidden cursor read, and animates a square so that screen capture keeps
+delivering new frames.
 
     python appkit_target.py LOG TITLE
 """
@@ -8,10 +11,11 @@ import sys
 import time
 
 from AppKit import (NSApplication, NSApplicationActivationPolicyRegular, NSBackingStoreBuffered,
-                    NSColor, NSEvent, NSMakeRect, NSRectFill, NSScreen, NSView, NSWindow,
+                    NSColor, NSEvent, NSMakeRect, NSRectFill, NSScreen, NSTimer, NSView, NSWindow,
                     NSWindowStyleMaskClosable, NSWindowStyleMaskTitled)
 
 log = open(sys.argv[1], "a", buffering=1)
+square = [0]
 
 
 def record(kind, event=None, **fields):
@@ -30,8 +34,14 @@ class LogView(NSView):
         return True
 
     def drawRect_(self, rect):
-        NSColor.magentaColor().set()
-        NSRectFill(rect)
+        NSColor.colorWithSRGBRed_green_blue_alpha_(1.0, 0.0, 1.0, 1.0).set()
+        NSRectFill(self.bounds())
+        NSColor.blackColor().set()
+        NSRectFill(NSMakeRect(square[0], self.bounds().size.height - 80, 60, 60))
+
+    def tick_(self, timer):
+        square[0] = (square[0] + 8) % 580
+        self.setNeedsDisplay_(True)
 
     def mouseMoved_(self, event):
         record("motion", event, dx=event.deltaX(), dy=event.deltaY())
@@ -62,6 +72,9 @@ class LogView(NSView):
     def keyUp_(self, event):
         record("keyup", code=event.keyCode())
 
+    def flagsChanged_(self, event):
+        record("flags", code=event.keyCode(), flags=int(event.modifierFlags()))
+
 
 app = NSApplication.sharedApplication()
 app.setActivationPolicy_(NSApplicationActivationPolicyRegular)
@@ -75,6 +88,7 @@ window.setContentView_(view)
 window.setAcceptsMouseMovedEvents_(True)
 window.makeFirstResponder_(view)
 window.makeKeyAndOrderFront_(None)
+NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1 / 30, view, "tick:", None, True)
 app.activateIgnoringOtherApps_(True)
 record("started")
 app.run()

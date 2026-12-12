@@ -41,11 +41,34 @@ jobs:
         run: |
           curl -LsSf https://astral.sh/uv/install.sh | sh
           ~/.local/bin/uv venv --python 3.13 --seed probe-venv
-          probe-venv/bin/python -m pip install -q pyobjc-framework-Quartz pyobjc-framework-ScreenCaptureKit pyobjc-framework-CoreMedia pyobjc-framework-ApplicationServices pyobjc-framework-libdispatch numpy psutil
+          probe-venv/bin/python -m pip install -q pyobjc-framework-Quartz pyobjc-framework-ScreenCaptureKit pyobjc-framework-CoreMedia pyobjc-framework-ApplicationServices pyobjc-framework-libdispatch numpy psutil opencv-python-headless
           probe-venv/bin/python -c "import sys; print(sys.version, sys.base_prefix)"
           probe-venv/bin/python -m pip list | grep -i -E 'pyobjc|numpy|psutil'
       - name: Spike probe (P1-P8)
         run: probe-venv/bin/python harness/.github/macos-smoke/probe.py --out out/probe
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() }}
+        with:
+          repository: Noa3/Lumine2
+          ref: ${{ inputs.ref || 'macos-client' }}
+          path: target
+      - name: Install the candidate client
+        if: ${{ !cancelled() }}
+        working-directory: target/client
+        run: |
+          set -o pipefail
+          git log -1 --format='%H %s'
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          bash install.sh 2>&1 | tee "$GITHUB_WORKSPACE/out/install.log"
+          # Both permission checks must pass on the runner: no desktop warnings.
+          grep -q 'Client installation complete. Start Server' "$GITHUB_WORKSPACE/out/install.log"
+      - name: Client unit tests
+        if: ${{ !cancelled() }}
+        working-directory: target/client
+        run: ./.venv/bin/python -m unittest discover -s tests -v
+      - name: End-to-end smoke
+        if: ${{ !cancelled() }}
+        run: probe-venv/bin/python harness/.github/macos-smoke/smoke.py --client target/client --out out/e2e
       - uses: actions/upload-artifact@v4
         if: always()
         with:
